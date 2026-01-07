@@ -1,0 +1,17 @@
+﻿{
+  "jobName": "GPS Test Job",
+  "reportDate": "2026-01-01T00:00:00.000Z",
+  "notes": "Testing GPS store",
+  "submittedBy": "SM-Test",
+  "submittedByRole": "SM",
+  "gps": {
+    "lat": 41.123456,
+    "lng": -74.123456,
+    "accuracyMeters": 12,
+    "capturedAtIso": "2026-01-01T00:00:00.000Z",
+    "address": "Monroe, NY",
+    "mapsUrl": "https://maps.google.com/?q=41.123456,-74.123456"
+  },
+  "checklist": [],
+  "concerns": []
+}

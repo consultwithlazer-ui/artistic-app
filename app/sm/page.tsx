@@ -47,6 +47,89 @@ export default function SmPortalPage() {
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [err, setErr] = useState<string>("");
 
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [deletingId, setDeletingId] = useState<string>("");
+
+  async function logout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+    } catch {
+      // ignore
+    } finally {
+      setLoggingOut(false);
+      router.replace("/login");
+    }
+  }
+
+  async function loadReports() {
+    try {
+      setReportsStatus("loading");
+      setErr("");
+
+      const res = await fetch("/api/reports", {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok || !data?.ok) {
+        setReportsStatus("error");
+        setErr(data?.error ? String(data.error) : `/api/reports failed (HTTP ${res.status})`);
+        return;
+      }
+
+      const list: ReportRow[] = Array.isArray(data?.reports) ? data.reports : [];
+      setReports(list);
+      setReportsStatus("ok");
+    } catch (e: any) {
+      setReportsStatus("error");
+      setErr(e?.message ? String(e.message) : "Unknown error");
+    }
+  }
+
+  async function deleteReport(id: string) {
+    const ok = confirm(
+      "Delete this report?\n\nThis will permanently remove it from the system."
+    );
+    if (!ok) return;
+
+    setDeletingId(id);
+    setErr("");
+
+    try {
+      // ✅ CORRECT ENDPOINT: /api/reports?id=<uuid>
+      const res = await fetch(`/api/reports?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok || !data?.ok) {
+        const msg = data?.error ? String(data.error) : `Delete failed (HTTP ${res.status})`;
+        setErr(msg);
+        setDeletingId("");
+        return;
+      }
+
+      // Remove row immediately (fast UX) + keep it consistent
+      setReports((prev) => prev.filter((r) => r.id !== id));
+      setDeletingId("");
+    } catch (e: any) {
+      setErr(e?.message ? String(e.message) : "Delete failed.");
+      setDeletingId("");
+    }
+  }
+
   // 1) Verify user is logged in and role is SM
   useEffect(() => {
     let cancelled = false;
@@ -88,7 +171,6 @@ export default function SmPortalPage() {
 
         if (role !== "sm") {
           setMeStatus("forbidden");
-          // If GM accidentally lands here, send them to GM portal
           if (role === "gm") router.replace("/gm");
           return;
         }
@@ -107,55 +189,11 @@ export default function SmPortalPage() {
     };
   }, [router]);
 
-  // 2) Load reports list (role-aware API already filters)
+  // 2) Load reports list
   useEffect(() => {
     if (meStatus !== "ok") return;
-
-    let cancelled = false;
-
-    async function loadReports() {
-      try {
-        setReportsStatus("loading");
-        setErr("");
-
-        const res = await fetch("/api/reports", {
-          method: "GET",
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        });
-
-        if (cancelled) return;
-
-        if (!res.ok) {
-          setReportsStatus("error");
-          setErr(`/api/reports failed (HTTP ${res.status})`);
-          return;
-        }
-
-        const data = await res.json();
-
-        // Accept shapes:
-        // { ok: true, reports: [...] } OR { reports: [...] } OR [...]
-        const list: ReportRow[] = Array.isArray(data)
-          ? data
-          : Array.isArray(data?.reports)
-          ? data.reports
-          : [];
-
-        setReports(list);
-        setReportsStatus("ok");
-      } catch (e: any) {
-        if (cancelled) return;
-        setReportsStatus("error");
-        setErr(e?.message ? String(e.message) : "Unknown error");
-      }
-    }
-
     loadReports();
-    return () => {
-      cancelled = true;
-    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meStatus]);
 
   return (
@@ -164,27 +202,34 @@ export default function SmPortalPage() {
         <div>
           <h1 className="text-2xl font-semibold">SM Portal</h1>
           <p className="text-sm text-gray-600">
-            Logged in as: <span className="font-mono">{meId || "—"}</span> (
-            {meRole || "—"})
+            Logged in as: <span className="font-mono">{meId || "—"}</span> ({meRole || "—"})
           </p>
         </div>
 
         <div className="flex gap-2">
-          {/* ✅ FIX: Create New Report must go to /reports/new */}
           <Link
-            href="/reports/new"
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50"
+            href="/forms/daily-site-report"
+            className="rounded-md bg-black px-3 py-2 text-sm text-white hover:opacity-90"
           >
-            Create New Report
+            + New Report
           </Link>
-          <Link
-            href="/portal"
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50"
+
+          <button
+            type="button"
+            onClick={logout}
+            disabled={loggingOut}
+            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-60"
           >
-            Role Router
-          </Link>
+            {loggingOut ? "Logging out..." : "Logout"}
+          </button>
         </div>
       </div>
+
+      {err && (
+        <div className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          {err}
+        </div>
+      )}
 
       {meStatus === "loading" && (
         <div className="mt-6 rounded-md border border-gray-200 bg-gray-50 p-4 text-sm text-gray-800">
@@ -205,12 +250,10 @@ export default function SmPortalPage() {
         </div>
       )}
 
-      {/* Reports */}
       <div className="mt-8">
         <h2 className="text-lg font-semibold">My Submitted Reports</h2>
         <p className="mt-1 text-sm text-gray-600">
-          This list comes from <span className="font-mono">GET /api/reports</span>{" "}
-          (role-aware).
+          This list comes from <span className="font-mono">GET /api/reports</span> (role-aware).
         </p>
 
         {reportsStatus === "loading" && (
@@ -228,7 +271,7 @@ export default function SmPortalPage() {
 
         {reportsStatus === "ok" && reports.length === 0 && (
           <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-4 text-sm text-gray-800">
-            No reports yet. Click <b>Create New Report</b>.
+            No reports yet. Click <b>New Report</b>.
           </div>
         )}
 
@@ -241,7 +284,8 @@ export default function SmPortalPage() {
                   <th className="px-3 py-2">Report Date</th>
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Updated</th>
-                  <th className="px-3 py-2">Open</th>
+                  <th className="px-3 py-2">Report ID</th>
+                  <th className="px-3 py-2">Delete</th>
                 </tr>
               </thead>
               <tbody>
@@ -251,14 +295,16 @@ export default function SmPortalPage() {
                     <td className="px-3 py-2">{fmtDate(r.report_date)}</td>
                     <td className="px-3 py-2">{r.status || "—"}</td>
                     <td className="px-3 py-2">{fmtDate(r.updated_at || r.created_at)}</td>
+                    <td className="px-3 py-2 font-mono text-xs">{r.id}</td>
                     <td className="px-3 py-2">
-                      <Link className="underline" href={`/forms/submitted/${r.id}`}>
-                        View
-                      </Link>
-                      <span className="mx-2 text-gray-400">|</span>
-                      <Link className="underline" href={`/reports/${r.id}`}>
-                        GM View
-                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => deleteReport(r.id)}
+                        disabled={deletingId === r.id}
+                        className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60"
+                      >
+                        {deletingId === r.id ? "Deleting..." : "Delete"}
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -266,6 +312,10 @@ export default function SmPortalPage() {
             </table>
           </div>
         )}
+
+        <div className="mt-4 rounded-md border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-900">
+          Delete permanently removes a report. SM can delete only reports they submitted (enforced by the API).
+        </div>
       </div>
     </div>
   );
